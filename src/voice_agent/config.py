@@ -13,8 +13,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 LLM_PROVIDERS = ("openai", "anthropic")
-STT_PROVIDERS = ("openai", "deepgram")
-TTS_PROVIDERS = ("openai", "cartesia")
+STT_PROVIDERS = ("openai", "deepgram", "openrouter", "whisper-local")
+TTS_PROVIDERS = ("openai", "cartesia", "openrouter")
 
 # Provider -> biến môi trường chứa API key.
 API_KEY_ENV = {
@@ -22,6 +22,7 @@ API_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
     "cartesia": "CARTESIA_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
 }
 
 DEFAULT_MODELS = {
@@ -29,7 +30,10 @@ DEFAULT_MODELS = {
     ("llm", "anthropic"): "",  # để Pipecat chọn mặc định
     ("stt", "openai"): "gpt-4o-transcribe",
     ("stt", "deepgram"): "nova-3",
+    ("stt", "openrouter"): "openai/whisper-large-v3-turbo",
+    ("stt", "whisper-local"): "base",
     ("tts", "openai"): "gpt-realtime-2.1-mini",
+    ("tts", "openrouter"): "microsoft/mai-voice-2.1-flash",
     ("tts", "cartesia"): "",  # để Pipecat chọn mặc định
 }
 
@@ -54,11 +58,13 @@ class AgentConfig:
     llm_provider: str = "openai"
     llm_model: str = ""
     llm_base_url: str = ""
+    llm_api_key: str = field(default="", repr=False)
     llm_temperature: float = 0.3
     llm_max_tokens: int = 300
 
     stt_provider: str = "openai"
     stt_model: str = ""
+    stt_prompt: str = ""
 
     tts_provider: str = "openai"
     tts_model: str = ""
@@ -83,7 +89,19 @@ class AgentConfig:
         return {self.llm_provider, self.stt_provider, self.tts_provider}
 
     def api_key(self, provider: str) -> str:
-        return self.api_keys.get(provider, "")
+        key = self.api_keys.get(provider, "")
+        if provider == "openrouter" and key.strip() in PLACEHOLDER_KEYS:
+            # OPENAI_API_KEY is the starter kit's familiar slot for compatible endpoints.
+            return self.api_keys.get("openai", "")
+        return key
+
+    def llm_key(self) -> str:
+        """Return the dedicated LLM key, falling back to that provider's shared key."""
+        if self.llm_api_key:
+            return self.llm_api_key
+        if "openrouter.ai" in self.llm_base_url and self.api_key("openrouter"):
+            return self.api_key("openrouter")
+        return self.api_key(self.llm_provider)
 
     def validate(self) -> None:
         """Ném ConfigError nếu cấu hình sai. Gom hết lỗi vào một thông báo."""
@@ -106,31 +124,58 @@ class AgentConfig:
         if self.tts_provider == "cartesia" and not _looks_like_uuid(self.tts_voice):
             errors.append("TTS_VOICE với cartesia phải là voice id dạng UUID")
 
-        for provider in sorted(self.required_providers()):
+        if self.llm_provider == "openai":
+            if self.llm_key().strip() in PLACEHOLDER_KEYS:
+                errors.append(
+                    "Thiếu LLM_API_KEY, OPENROUTER_API_KEY hoặc OPENAI_API_KEY "
+                    "(LLM provider 'openai' đang được dùng)"
+                )
+        else:
+            env_name = API_KEY_ENV.get(self.llm_provider)
+            if env_name and self.api_key(self.llm_provider).strip() in PLACEHOLDER_KEYS:
+                errors.append(
+                    f"Thiếu {env_name} (LLM provider '{self.llm_provider}' đang được dùng)"
+                )
+
+        for provider in sorted({self.stt_provider, self.tts_provider}):
             env_name = API_KEY_ENV.get(provider)
             if env_name and self.api_key(provider).strip() in PLACEHOLDER_KEYS:
-                errors.append(f"Thiếu {env_name} (provider '{provider}' đang được dùng)")
+                errors.append(f"Thiếu {env_name} (STT/TTS provider '{provider}' đang được dùng)")
 
         if errors:
             raise ConfigError("Cấu hình không hợp lệ:\n  - " + "\n  - ".join(errors))
 
     def summary(self) -> dict[str, str]:
         """Bảng tóm tắt để in ra màn hình — key đã được che."""
+        key_summary = {
+            API_KEY_ENV[p]: mask_secret(self.api_key(p))
+            for p in sorted({self.stt_provider, self.tts_provider})
+            if p in API_KEY_ENV
+        }
+        if self.llm_provider == "openai":
+            if self.llm_api_key:
+                llm_key_name = "LLM_API_KEY"
+            elif "openrouter.ai" in self.llm_base_url and self.api_key("openrouter"):
+                llm_key_name = "OPENROUTER_API_KEY"
+            else:
+                llm_key_name = "OPENAI_API_KEY"
+            key_summary[llm_key_name] = mask_secret(self.llm_key())
+        else:
+            key_name = API_KEY_ENV[self.llm_provider]
+            key_summary[key_name] = mask_secret(self.api_key(self.llm_provider))
         return {
             "agent": f"{self.agent_name} ({self.language})",
             "knowledge": str(self.knowledge_path),
             "llm": f"{self.llm_provider}:{self.model_for('llm') or 'default'}"
             + (f" @ {self.llm_base_url}" if self.llm_base_url else ""),
             "llm params": f"temperature={self.llm_temperature}, max_tokens={self.llm_max_tokens}",
-            "stt": f"{self.stt_provider}:{self.model_for('stt') or 'default'}",
+            "stt": f"{self.stt_provider}:{self.model_for('stt') or 'default'}"
+            + (" (có STT_PROMPT)" if self.stt_prompt else ""),
             "tts": f"{self.tts_provider}:{self.model_for('tts') or 'default'} "
             f"voice={self.tts_voice} speed={self.tts_speed}",
             "vad": f"stop_secs={self.vad_stop_secs}, confidence={self.vad_confidence}",
             "interruptions": str(self.allow_interruptions),
-            **{
-                API_KEY_ENV[p]: mask_secret(self.api_key(p))
-                for p in sorted(self.required_providers())
-            },
+            **key_summary,
         }
 
 
@@ -162,10 +207,12 @@ def load_config(env: Mapping[str, str] | None = None) -> AgentConfig:
         llm_provider=get("LLM_PROVIDER", "openai").lower() or "openai",
         llm_model=get("LLM_MODEL"),
         llm_base_url=get("LLM_BASE_URL"),
+        llm_api_key=get("LLM_API_KEY"),
         llm_temperature=_parse(errors, "LLM_TEMPERATURE", get("LLM_TEMPERATURE", "0.3"), float),
         llm_max_tokens=_parse(errors, "LLM_MAX_TOKENS", get("LLM_MAX_TOKENS", "300"), int),
         stt_provider=get("STT_PROVIDER", "openai").lower() or "openai",
         stt_model=get("STT_MODEL"),
+        stt_prompt=get("STT_PROMPT"),
         tts_provider=get("TTS_PROVIDER", "openai").lower() or "openai",
         tts_model=get("TTS_MODEL"),
         tts_voice=get("TTS_VOICE", "marin"),
@@ -185,9 +232,7 @@ def mask_secret(value: str) -> str:
     value = value.strip()
     if value in PLACEHOLDER_KEYS:
         return "<chưa đặt>"
-    if len(value) <= 8:
-        return "****"
-    return f"{value[:4]}…{value[-4:]}"
+    return "<đã đặt>"
 
 
 # ---------------------------------------------------------------------- private

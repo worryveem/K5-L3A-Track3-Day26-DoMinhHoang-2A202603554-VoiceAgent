@@ -1,4 +1,4 @@
-"""CLI: voice-agent {check, ask, eval, run, submission-check}."""
+"""CLI: voice-agent {check, ask, eval, run, latency, submission-check}."""
 
 from __future__ import annotations
 
@@ -7,11 +7,14 @@ import os
 import re
 import subprocess
 import sys
+from glob import glob
+from pathlib import Path
 
 from .config import PROJECT_ROOT, ConfigError, load_config
 from .evaluation import accuracy, load_cases, run_eval
 from .knowledge import KnowledgeBase
 from .tools import search_knowledge
+from .transcript import read_transcript
 
 EVAL_PATH = PROJECT_ROOT / "eval" / "questions.json"
 
@@ -54,18 +57,23 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def ping_provider(cfg, provider: str) -> tuple[bool, str]:
     """Gọi một API rẻ (liệt kê model) để xác nhận key dùng được. Không tốn token."""
+    if provider == "whisper-local":
+        return True, "chạy local, không cần API key"
     import httpx
 
     key = cfg.api_key(provider)
+    if provider == "openrouter" or (provider == "openai" and "openrouter.ai" in cfg.llm_base_url):
+        return ping_openrouter(cfg, key if provider == "openrouter" else cfg.llm_key())
+    openai_key = cfg.llm_key() if cfg.llm_provider == "openai" else key
+    openai_url = (
+        cfg.llm_base_url.rstrip("/")
+        if cfg.llm_provider == "openai" and cfg.llm_base_url
+        else "https://api.openai.com/v1"
+    )
     requests = {
         "openai": (
-            (
-                cfg.llm_base_url.rstrip("/")
-                if cfg.llm_base_url and provider == cfg.llm_provider
-                else "https://api.openai.com/v1"
-            )
-            + "/models",
-            {"Authorization": f"Bearer {key}"},
+            openai_url + "/models",
+            {"Authorization": f"Bearer {openai_key}"},
         ),
         "anthropic": (
             "https://api.anthropic.com/v1/models",
@@ -89,6 +97,34 @@ def ping_provider(cfg, provider: str) -> tuple[bool, str]:
     if status == 429:
         return False, "hết quota / bị giới hạn (HTTP 429)"
     return False, f"HTTP {status}"
+
+
+def ping_openrouter(cfg, key: str) -> tuple[bool, str]:
+    """OpenRouter để /models công khai (key sai vẫn 200), nên phải hỏi /key và /credits."""
+    import httpx
+
+    headers = {"Authorization": f"Bearer {key}"}
+    try:
+        info = httpx.get("https://openrouter.ai/api/v1/key", headers=headers, timeout=15)
+        credits = httpx.get("https://openrouter.ai/api/v1/credits", headers=headers, timeout=15)
+    except httpx.HTTPError as exc:
+        return False, f"không kết nối được ({exc.__class__.__name__})"
+    if info.status_code != 200:
+        return False, f"key bị từ chối (HTTP {info.status_code})"
+    detail = "key hợp lệ"
+    free = info.json()["data"].get("free_model_daily_requests") or {}
+    if "remaining" in free:
+        detail += f", còn {free['remaining']}/{free['limit']} request model :free hôm nay"
+    if credits.status_code == 200:
+        data = credits.json()["data"]
+        balance = data["total_credits"] - data["total_usage"]
+        detail += f", credit còn {balance:.2f} USD"
+        uses_paid_llm = "openrouter.ai" in cfg.llm_base_url and not cfg.model_for("llm").endswith(
+            ":free"
+        )
+        if balance <= 0 and uses_paid_llm:
+            return False, f"{detail} — LLM_MODEL trả phí sẽ bị HTTP 402, hãy nạp credit"
+    return True, detail
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
@@ -127,6 +163,23 @@ def cmd_run(args: argparse.Namespace) -> int:
     cmd = [sys.executable, "-m", "voice_agent.bot", "--host", args.host, "--port", str(args.port)]
     print(f"→ Mở trình duyệt: http://localhost:{args.port}/client  (Ctrl+C để dừng)")
     return subprocess.call(cmd, env=os.environ.copy())
+
+
+def cmd_latency(args: argparse.Namespace) -> int:
+    """Tổng hợp các dòng role="latency" mà LatencyObserver ghi vào transcript."""
+    from .latency import format_report  # kéo theo Pipecat, chỉ nạp khi cần
+
+    # PowerShell không tự mở rộng dấu * như bash.
+    paths = [Path(p) for pattern in args.paths for p in sorted(glob(pattern))]
+    if not paths:
+        print("Không tìm thấy transcript nào.")
+        return 1
+    rows = [row for path in paths for row in read_transcript(path) if row["role"] == "latency"]
+    if not rows:
+        print("Transcript không có dòng latency (phiên cũ, hoặc bot chưa trả lời lượt nào).")
+        return 1
+    print(format_report(rows))
+    return 0
 
 
 def has_video_link(text: str) -> bool:
@@ -218,6 +271,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--host", default="localhost")
     run.add_argument("--port", type=int, default=7860)
     run.set_defaults(func=cmd_run)
+
+    lat = sub.add_parser("latency", help="Tính latency trung bình và p90 từ transcript")
+    lat.add_argument("paths", nargs="+", help="vd: logs/transcript-*.jsonl")
+    lat.set_defaults(func=cmd_latency)
 
     sub.add_parser("submission-check", help="Checklist trước khi nộp bài").set_defaults(
         func=cmd_submission_check

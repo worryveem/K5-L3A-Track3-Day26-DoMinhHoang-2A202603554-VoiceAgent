@@ -13,6 +13,30 @@ def test_defaults_only_need_openai_key(base_env):
     assert cfg.model_for("llm") == "gpt-4.1-mini"
 
 
+def test_openrouter_can_power_all_three_voice_services_with_one_key(base_env):
+    env = {
+        **base_env,
+        "OPENAI_API_KEY": "",
+        "OPENROUTER_API_KEY": "sk-or-v1-test-key",
+        "LLM_BASE_URL": "https://openrouter.ai/api/v1",
+        "LLM_MODEL": "openai/gpt-4.1-mini",
+        "STT_PROVIDER": "openrouter",
+        "TTS_PROVIDER": "openrouter",
+    }
+    cfg = load_config(env)
+    cfg.validate()
+    assert cfg.llm_key() == env["OPENROUTER_API_KEY"]
+    assert cfg.model_for("stt") == "openai/whisper-large-v3-turbo"
+    assert cfg.model_for("tts") == "microsoft/mai-voice-2.1-flash"
+    assert env["OPENROUTER_API_KEY"] not in str(cfg.summary())
+
+
+def test_local_whisper_summary_does_not_expect_an_api_key(base_env):
+    cfg = load_config({**base_env, "STT_PROVIDER": "whisper-local"})
+    cfg.validate()
+    assert cfg.summary()["stt"] == "whisper-local:base"
+
+
 def test_missing_key_for_selected_provider_is_reported(base_env):
     env = {**base_env, "LLM_PROVIDER": "anthropic"}
     with pytest.raises(ConfigError, match="ANTHROPIC_API_KEY"):
@@ -33,7 +57,7 @@ def test_placeholder_key_counts_as_missing(base_env):
         ("VAD_STOP_SECS", "10"),
         ("VAD_CONFIDENCE", "1.5"),
         ("LLM_PROVIDER", "unknown"),
-        ("STT_PROVIDER", "whisper-local"),
+        ("STT_PROVIDER", "invalid"),
     ],
 )
 def test_out_of_range_or_unknown_values_rejected(base_env, name, value):

@@ -20,14 +20,16 @@ class TranscriptLogger:
         self.path = log_dir / f"transcript-{session_id}.jsonl"
 
     def write(self, role: str, text: str | None, **extra: object) -> None:
-        if not text:
-            return
+        if text:
+            self.event(role, text=text, **extra)
+
+    def event(self, role: str, **fields: object) -> None:
+        """Ghi một dòng không phải lời thoại, vd role="latency" hoặc role="error"."""
         record = {
             "ts": round(time.time(), 3),
             "session": self.session_id,
             "role": role,
-            "text": text,
-            **extra,
+            **fields,
         }
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")

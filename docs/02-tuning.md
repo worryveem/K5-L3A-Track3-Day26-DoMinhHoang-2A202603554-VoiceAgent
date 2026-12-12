@@ -65,6 +65,11 @@ quadrantChart
 
 Kiểm tra nhanh một câu: `voice-agent ask "câu hỏi"` → xem điểm của từng mục.
 
+## Thuật ngữ tiếng Anh trong câu tiếng Việt
+
+Whisper hay nghe sai các từ như "WebRTC", "barge-in". Đặt `STT_PROMPT` là một câu chứa các thuật ngữ đó
+(số đo trong `ARCHITECTURE.md` mục 4). Model `small` chính xác hơn `base` nhưng chậm hơn trên CPU.
+
 ## Giọng đọc
 
 | Tham số | Ghi chú |
@@ -85,7 +90,10 @@ Kiểm tra nhanh một câu: `voice-agent ask "câu hỏi"` → xem điểm củ
 | Muốn | Đặt trong `.env` |
 | --- | --- |
 | Anthropic làm LLM | `LLM_PROVIDER=anthropic`, `LLM_MODEL=` (để trống), `ANTHROPIC_API_KEY=...` |
-| Endpoint tương thích OpenAI (Groq, OpenRouter, Ollama local) | `LLM_BASE_URL=...`, `LLM_MODEL=...`, `OPENAI_API_KEY=<key của endpoint đó>` |
+| Endpoint tương thích OpenAI chung | `LLM_BASE_URL=...`, `LLM_MODEL=...`, `LLM_API_KEY=<key riêng>` hoặc key provider tương ứng |
+| Dùng OpenRouter cho LLM và TTS, Whisper local cho STT | `OPENROUTER_API_KEY=...`, `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=openai/gpt-4.1-mini`, `STT_PROVIDER=whisper-local`, `STT_MODEL=base`, `TTS_PROVIDER=openrouter`, `TTS_MODEL=microsoft/mai-voice-2.1-flash`, `TTS_VOICE=vi-VN-Harper:MAI-Voice-2.1-Flash` |
+| Dùng OpenRouter cho cả STT, LLM và TTS | đặt `STT_PROVIDER=openrouter`, `STT_MODEL=openai/whisper-large-v3-turbo` cùng cấu hình LLM/TTS ở trên; transcription endpoint cần đủ số dư theo điều kiện hiện tại của OpenRouter |
+| Whisper local STT | cần cài extra `pipecat-ai[whisper]`; model được tải về máy lần chạy đầu tiên |
 | Deepgram STT | `STT_PROVIDER=deepgram`, `STT_MODEL=nova-3`, `DEEPGRAM_API_KEY=...` |
 | Cartesia TTS | `TTS_PROVIDER=cartesia`, `TTS_VOICE=<voice id UUID>`, `CARTESIA_API_KEY=...` |
 

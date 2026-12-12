@@ -31,6 +31,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from .config import AgentConfig, load_config
 from .knowledge import KnowledgeBase
+from .latency import LatencyObserver
 from .prompts import build_system_prompt
 from .services import build_llm, build_stt, build_tts, build_vad
 from .tools import SEARCH_KNOWLEDGE, knowledge_tool_schema, make_knowledge_handler
@@ -74,6 +75,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
         pipeline,
         # enable_metrics: log TTFB/processing time của STT, LLM, TTS -> dùng cho bảng latency.
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        observers=[LatencyObserver(lambda record: transcript.event("latency", **record))],
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -85,6 +87,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments, cfg: A
     @assistant_aggregator.event_handler("on_assistant_turn_stopped")
     async def on_assistant_turn_stopped(aggregator, message):
         transcript.write("assistant", message.content, interrupted=message.interrupted)
+
+    @worker.event_handler("on_pipeline_error")
+    async def on_pipeline_error(worker, frame):
+        # Provider lỗi (hết credit, sai key...) thì bot im lặng; ghi lại để transcript nói rõ lý do.
+        transcript.event("error", source=str(frame.processor), error=str(frame.error))
 
     @worker.rtvi.event_handler("on_client_ready")
     async def on_client_ready(rtvi):

@@ -1,34 +1,73 @@
-# Knowledge base mẫu — Voice Agent cơ bản
+# Hướng dẫn sử dụng Voice Agent Day 26
 
-Mỗi mục bắt đầu bằng "## Câu hỏi". Phần bên dưới là câu trả lời mà agent được phép dùng.
-Học viên thay file này bằng tài liệu của domain mình chọn (tối thiểu 15 mục).
+Tài liệu này mô tả phạm vi trợ lý hỏi đáp về kiến trúc, cấu hình và vận hành voice agent của lab.
+Nguồn là README.md, RULES.md và mã nguồn trong `src/voice_agent/` của repository.
 
-## Voice agent là gì?
-Voice agent là hệ thống trò chuyện bằng giọng nói: nghe người dùng nói, hiểu ý định, có thể gọi công cụ để lấy thông tin, rồi trả lời lại bằng giọng nói theo thời gian thực.
+## Voice agent trong lab này làm nhiệm vụ gì?
+Voice agent nhận câu hỏi bằng giọng nói tiếng Việt, tìm thông tin trong knowledge base, rồi trả lời bằng giọng nói. Nó chỉ nên trả lời câu hỏi có căn cứ trong tài liệu đã nạp.
 
-## Pipeline cascade STT LLM TTS hoạt động như thế nào?
-Pipeline cascade gồm ba bước nối tiếp. Speech-to-Text chuyển giọng nói thành văn bản, mô hình ngôn ngữ LLM đọc văn bản và tạo câu trả lời, sau đó Text-to-Speech đọc câu trả lời thành giọng nói. Ưu điểm là dễ thay từng thành phần và dễ debug.
+## Một lượt hội thoại đi qua những bước nào?
+Âm thanh từ trình duyệt đi qua WebRTC, VAD phát hiện lúc người dùng nói xong, STT chuyển giọng nói thành chữ, LLM xử lý câu hỏi và có thể gọi công cụ tra cứu, sau đó TTS tạo âm thanh trả lời.
 
-## Speech-to-Text STT là gì?
-Speech-to-Text, hay nhận dạng giọng nói, là mô hình chuyển âm thanh thành văn bản. Ví dụ Whisper, GPT-4o Transcribe hoặc Deepgram Nova. Chất lượng STT ảnh hưởng trực tiếp tới việc agent hiểu đúng câu hỏi.
+## WebRTC dùng để làm gì?
+WebRTC truyền âm thanh hai chiều giữa trình duyệt và pipeline voice agent. Ứng dụng mẫu mở client tại `http://localhost:7860/client` sau khi chạy server.
 
-## Text-to-Speech TTS là gì?
-Text-to-Speech là mô hình tổng hợp giọng nói từ văn bản. Có thể chỉnh giọng đọc, tốc độ và phong cách. TTS dạng streaming giúp phát âm thanh ngay khi có câu đầu tiên, giảm thời gian chờ.
+## VAD là gì và khi nào kết thúc lượt nói?
+VAD là bộ phát hiện hoạt động giọng nói. Trong cấu hình mẫu, Silero VAD xem lượt nói kết thúc sau một khoảng im lặng do `VAD_STOP_SECS` quy định; mặc định là 0.2 giây.
 
-## VAD phát hiện giọng nói là gì?
-VAD, viết tắt của Voice Activity Detection, xác định lúc nào người dùng đang nói và lúc nào im lặng. Dự án này dùng Silero VAD. Tham số stop secs quyết định im lặng bao lâu thì coi là người dùng đã nói xong.
+## STT làm gì trong pipeline?
+STT (Speech-to-Text) nhận âm thanh của người dùng và chuyển thành văn bản để LLM xử lý. Cấu hình mẫu dùng provider OpenAI với model `gpt-4o-transcribe`.
 
-## Độ trễ latency trong voice agent là gì?
-Độ trễ là khoảng thời gian từ lúc người dùng ngừng nói đến lúc nghe được âm thanh đầu tiên của bot. Hội thoại tự nhiên cần độ trễ dưới khoảng một giây. Độ trễ gồm thời gian chờ VAD, STT, thời gian ra token đầu tiên của LLM và thời gian ra âm thanh đầu tiên của TTS.
+## TTS làm gì trong pipeline?
+TTS (Text-to-Speech) chuyển câu trả lời thành âm thanh. Cấu hình mẫu dùng provider OpenAI, model `gpt-realtime-2.1-mini` và giọng `marin`.
 
-## Làm sao để giảm độ trễ?
-Có thể giảm stop secs của VAD, chọn model LLM nhỏ và nhanh, giới hạn số token trả lời, dùng TTS streaming và đặt server gần người dùng. Đổi lại, stop secs quá nhỏ sẽ dễ cắt ngang khi người dùng ngập ngừng.
+## LLM có nhiệm vụ gì?
+LLM hiểu câu hỏi, quyết định gọi công cụ khi cần tra cứu và soạn câu trả lời dựa trên kết quả công cụ. Cấu hình mẫu dùng OpenAI `gpt-4.1-mini`.
 
-## Barge-in hay ngắt lời là gì?
-Barge-in là khả năng người dùng nói chen ngang khi bot đang nói. Khi phát hiện người dùng nói, bot dừng phát âm thanh và lắng nghe câu mới. Trong dự án này bật tắt bằng biến ALLOW INTERRUPTIONS.
+## Công cụ search_knowledge dùng để làm gì?
+`search_knowledge` tìm các mục liên quan trong file knowledge base và trả về kết quả cùng trạng thái tìm thấy. Prompt yêu cầu agent tra cứu trước khi trả lời câu hỏi kiến thức.
 
-## Function calling giúp gì cho voice agent?
-Function calling cho phép LLM gọi công cụ như tra cứu tài liệu, kiểm tra đơn hàng hay đặt lịch. Nhờ vậy câu trả lời dựa trên dữ liệu thật thay vì mô hình tự đoán, giảm hiện tượng bịa thông tin.
+## Agent phản hồi thế nào khi tài liệu không có câu trả lời?
+Khi công cụ trả về `found=false`, agent cần từ chối lịch sự bằng câu “Xin lỗi, mình chưa có thông tin này trong tài liệu.” và không tự suy đoán nội dung.
 
-## Pipecat là gì?
-Pipecat là framework mã nguồn mở bằng Python để xây dựng voice agent thời gian thực. Pipecat ghép các thành phần như transport, STT, LLM, TTS thành một pipeline và hỗ trợ nhiều nhà cung cấp dịch vụ khác nhau.
+## Knowledge base cần viết theo định dạng nào?
+Knowledge base là Markdown UTF-8. Mỗi mục bắt đầu bằng heading cấp hai `##` là một câu hỏi; phần văn bản bên dưới là câu trả lời được phép dùng cho đến heading câu hỏi tiếp theo.
+
+## KNOWLEDGE_PATH chọn file tài liệu thế nào?
+`KNOWLEDGE_PATH` chỉ đường dẫn đến file Markdown kiến thức. Giá trị mẫu là `knowledge/faq.md`; đường dẫn tương đối được tính từ thư mục gốc dự án.
+
+## KB_TOP_K điều khiển điều gì?
+`KB_TOP_K` giới hạn số mục tìm kiếm tối đa được đưa vào kết quả. Cấu hình mẫu đặt là 3.
+
+## KB_MIN_SCORE ảnh hưởng thế nào đến tra cứu?
+`KB_MIN_SCORE` là ngưỡng điểm tối thiểu để coi một kết quả là đủ liên quan. Tăng ngưỡng giúp giảm nhận nhầm câu ngoài phạm vi, nhưng có thể làm bỏ sót câu hỏi diễn đạt khác.
+
+## Làm sao giảm độ trễ mà không cắt lời quá sớm?
+Có thể thử giảm `VAD_STOP_SECS`, dùng model nhanh hơn, giới hạn `LLM_MAX_TOKENS` và giữ TTS streaming. Cần thử với cùng bộ câu hỏi vì ngưỡng VAD quá ngắn có thể kết thúc lượt khi người nói đang ngập ngừng.
+
+## Barge-in nghĩa là gì?
+Barge-in là khả năng người dùng ngắt lời khi bot đang phát âm thanh. Có thể bật hoặc tắt bằng `ALLOW_INTERRUPTIONS`; cấu hình mẫu đặt là `true`.
+
+## Làm thế nào chạy agent trên máy local?
+Sau khi cài dependencies, cấu hình API key trong file `.env` không được commit, rồi chạy `voice-agent run`. Mở `http://localhost:7860/client`, bấm Connect và cấp quyền microphone.
+
+## Lệnh voice-agent ask có tác dụng gì?
+`voice-agent ask "câu hỏi"` chạy tra cứu knowledge base ngoại tuyến để xem công cụ chọn mục nào. Lệnh này không cần microphone và không gọi API.
+
+## Lệnh voice-agent eval đánh giá điều gì?
+`voice-agent eval` đo độ chính xác retrieval ngoại tuyến bằng cách so mục tìm được với heading mong đợi trong `eval/questions.json`. Nó không đo chất lượng STT, LLM hay TTS.
+
+## Lệnh voice-agent check --online kiểm tra điều gì?
+Lệnh này kiểm tra cấu hình và kết nối xác thực provider trực tuyến. Cần đặt API key hợp lệ trong `.env`; key không nên được ghi vào log hoặc commit.
+
+## Transcript được lưu ở đâu và có nội dung gì?
+Mỗi phiên được ghi thành file `logs/transcript-<session>.jsonl`. Theo thiết kế bài lab, chỉ dùng trích đoạn văn bản cần thiết trong báo cáo, loại thông tin cá nhân và không đưa file ghi âm vào repository.
+
+## Vì sao không nên commit file .env?
+`.env` có thể chứa API key và thông tin bí mật. Chỉ commit `.env.example` không có key thật; nếu key bị lộ cần thu hồi tại nhà cung cấp.
+
+## Có thể dùng provider nào cho các thành phần?
+LLM hỗ trợ OpenAI hoặc Anthropic; STT hỗ trợ OpenAI, Deepgram, OpenRouter hoặc Whisper chạy local; TTS hỗ trợ OpenAI, Cartesia hoặc OpenRouter. Cấu hình provider và model nằm trong `.env`.
+
+## Phạm vi trả lời của trợ lý trong lab
+Trợ lý này chuyên giải đáp về kiến trúc, cấu hình, tra cứu và vận hành voice agent Day 26 theo tài liệu trong repository. Với chủ đề không có trong các mục kiến thức, agent cần báo chưa có thông tin thay vì suy đoán.
